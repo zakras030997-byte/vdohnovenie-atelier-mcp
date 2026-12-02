@@ -175,7 +175,7 @@ export function createAtelier(store, models, options = {}) {
     }
   }
 
-  async function prepare(date) {
+  async function prepare(date, { scheduled = false } = {}) {
     const existing = current(date);
     if (existing) return existing;
     const context = getContext(date, bindDailyTrend(date));
@@ -183,8 +183,10 @@ export function createAtelier(store, models, options = {}) {
     return runOnce('draft:' + date, async () => {
       const completed = current(date);
       if (completed) return completed;
-      const text = await models.write(context);
-      return current(date) ?? await saveDraft(date, 0, text, context, models.promptVersions?.writing ?? promptVersions.writing);
+      const text = await models.write(context, { scheduled });
+      const versionKey = scheduled ? 'scheduledWriting' : 'writing';
+      const promptVersion = models.promptVersions?.[versionKey] ?? promptVersions[versionKey];
+      return current(date) ?? await saveDraft(date, 0, text, context, promptVersion);
     });
   }
 
@@ -209,16 +211,17 @@ export function createAtelier(store, models, options = {}) {
     });
   }
 
-  async function scan() {
+  async function scan({ scheduled = false } = {}) {
     const { date } = slot();
     const cached = store.get('trend-scan', date);
     if (cached) return cached;
     return runOnce('trend:' + date, async () => {
       const completed = store.get('trend-scan', date);
       if (completed) return completed;
-      const signals = (await models.scan(date)).map((signal, index) => ({ id: date + ':' + (index + 1), ...signal }));
+      const signals = (await models.scan(date, { scheduled })).map((signal, index) => ({ id: date + ':' + (index + 1), ...signal }));
+      const versionKey = scheduled ? 'scheduledTrends' : 'trends';
       const result = { date, checked_at: now().toISOString(), signals,
-        prompt_version: models.promptVersions?.trends ?? promptVersions.trends };
+        prompt_version: models.promptVersions?.[versionKey] ?? promptVersions[versionKey] };
       store.put('trend-scan', date, result);
       return result;
     });
@@ -227,8 +230,8 @@ export function createAtelier(store, models, options = {}) {
   async function tick({ draftAt, trendsAt }) {
     const { date, time } = slot();
     const jobs = [];
-    if (time >= trendsAt) jobs.push(...await Promise.allSettled([scan()]));
-    if (time >= draftAt && store.get('plan', date)) jobs.push(...await Promise.allSettled([prepare(date)]));
+    if (time >= trendsAt) jobs.push(...await Promise.allSettled([scan({ scheduled: true })]));
+    if (time >= draftAt && store.get('plan', date)) jobs.push(...await Promise.allSettled([prepare(date, { scheduled: true })]));
     return jobs;
   }
 

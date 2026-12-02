@@ -1,6 +1,6 @@
 {
   "name": "vdohnovenie-atelier-mcp",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -10,7 +10,8 @@
     "start": "node src/server.mjs",
     "import-photo": "node src/import-photo.mjs",
     "package-plugin": "node scripts/package-plugin.mjs",
-    "test": "node --test"
+    "test": "node --test",
+    "package-kit": "node scripts/package-plugin.mjs --kit"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",

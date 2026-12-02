@@ -7,6 +7,12 @@ const version = (value) => createHash('sha256').update(value).digest('hex').slic
 export const voice = read('atelier-voice.md');
 export const writingInstructions = voice + '\n\n' + read('write-post.md');
 export const trendInstructions = read('scan-trends.md');
+const scheduledWorkflow = read('scheduled-workflow.md');
+export const scheduledWritingInstructions = writingInstructions + '\n\nТекущий этап: подготовка черновика.\n' + scheduledWorkflow;
+export const scheduledTrendInstructions = trendInstructions + '\n\nТекущий этап: исследование.\n' + scheduledWorkflow;
 export const promptVersions = Object.freeze({
-  writing: version(writingInstructions), trends: version(trendInstructions),
+  writing: version(writingInstructions),
+  trends: version(trendInstructions),
+  scheduledWriting: version(scheduledWritingInstructions),
+  scheduledTrends: version(scheduledTrendInstructions),
 });

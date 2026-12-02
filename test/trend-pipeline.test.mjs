@@ -3,6 +3,8 @@ import test from 'node:test';
 import sharp from 'sharp';
 import { createAtelier } from '../src/atelier.mjs';
 import { openStore } from '../src/store.mjs';
+import { makeModels } from '../src/editorial.mjs';
+import { promptVersions } from '../src/prompts.mjs';
 
 const day = '2026-12-02';
 const trend = {
@@ -30,8 +32,8 @@ test('trend-dependent schedule waits for a successful scan and creates one versi
   let calls = 0;
   let received;
   const { atelier } = fixture(t, {
-    async scan() { return gate; },
-    async write(context) { calls++; received = context; return text; },
+    async scan(_date, { scheduled }) { assert.equal(scheduled, true); return gate; },
+    async write(context, { scheduled }) { assert.equal(scheduled, true); calls++; received = context; return text; },
   });
   const { post } = await photograph(atelier);
   atelier.savePlan(plan([post.id], { use_daily_trend: true }));
@@ -48,7 +50,8 @@ test('trend-dependent schedule waits for a successful scan and creates one versi
   assert.equal(received.trend.source_url, trend.source_url);
   assert.deepEqual(received.reference_posts.map(({ id }) => id), [confirmed.id]);
   assert.equal(atelier.current(day).trend_id, day + ':1');
-  assert.match(atelier.current(day).prompt_version, /[a-f0-9]{12}/);
+  assert.equal(atelier.current(day).prompt_version, promptVersions.scheduledWriting);
+  assert.equal(atelier.trends()[0].prompt_version, promptVersions.scheduledTrends);
 });
 
 test('older planned references resolve after they leave the recent trend list', async (t) => {
@@ -130,4 +133,27 @@ test('empty scans are cached and surface an explicit no_trend result', async (t)
   assert.equal(scans, 1);
   assert.equal(atelier.getContext(day).state, 'no_trend');
   assert.equal(atelier.current(day), null);
+});
+
+test('Responses API receives the timer instructions only for scheduled calls', async () => {
+  const calls = [];
+  const models = makeModels({
+    apiKey: 'fixture-only', writingModel: 'stub-writer', trendModel: 'stub-search', domains: ['brides.com'],
+    async fetcher(_url, options) {
+      const body = JSON.parse(options.body);
+      calls.push(body);
+      const answer = body.model === 'stub-writer' ? text : { signals: [trend] };
+      return Response.json({ status: 'completed', output: [
+        { type: 'web_search_call', action: { sources: [{ url: trend.source_url }] } },
+        { type: 'message', content: [{ type: 'output_text', text: JSON.stringify(answer) }] },
+      ] });
+    },
+  });
+  assert.deepEqual(await models.scan(day, { scheduled: true }), [trend]);
+  await models.write({ plan: { topic: 'Примерка' } }, { scheduled: true });
+  await models.write({ plan: { topic: 'Примерка' } });
+  assert.match(calls[0].instructions, /Текущий этап: исследование/);
+  assert.match(calls[1].instructions, /Текущий этап: подготовка черновика/);
+  assert.doesNotMatch(calls[2].instructions, /Режим планового запуска/);
+  assert.notEqual(promptVersions.writing, promptVersions.scheduledWriting);
 });

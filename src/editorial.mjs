@@ -1,5 +1,7 @@
 import { z } from 'zod';
-import { promptVersions, trendInstructions, writingInstructions } from './prompts.mjs';
+import {
+  promptVersions, scheduledTrendInstructions, scheduledWritingInstructions, trendInstructions, writingInstructions,
+} from './prompts.mjs';
 
 export const formats = ['before-after', 'detail', 'advice'];
 export const formatNames = {
@@ -110,13 +112,13 @@ export function makeModels({ apiKey, writingModel, trendModel, domains, fetcher 
 
   return {
     promptVersions,
-    async write(input) {
+    async write(input, { scheduled = false } = {}) {
       const { data } = await response(writingModel, 'atelier_post', draftJsonSchema,
-        writingInstructions, input);
+        scheduled ? scheduledWritingInstructions : writingInstructions, input);
       return textSchema.parse(data);
     },
-    async scan(today) {
-      const { data, payload } = await response(trendModel, 'atelier_trends', trendsJsonSchema, trendInstructions, { today }, {
+    async scan(today, { scheduled = false } = {}) {
+      const { data, payload } = await response(trendModel, 'atelier_trends', trendsJsonSchema, scheduled ? scheduledTrendInstructions : trendInstructions, { today }, {
         tools: [{ type: 'web_search', filters: { allowed_domains: domains } }],
         tool_choice: { type: 'web_search' },
         include: ['web_search_call.action.sources'],
