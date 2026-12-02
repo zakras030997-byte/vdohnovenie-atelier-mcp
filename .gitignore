@@ -1,0 +1,9 @@
+.env
+.env.*
+!.env.example
+/data/
+/.data/
+*.sqlite*
+/dist/
+/node_modules/
+.DS_Store

@@ -1,0 +1,41 @@
+import { spawnSync } from 'node:child_process';
+import { cp, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = fileURLToPath(new URL('../', import.meta.url));
+
+async function main() {
+  const endpoint = new URL(process.argv[2]);
+  if (endpoint.protocol !== 'https:' || endpoint.pathname !== '/mcp' || endpoint.username ||
+      endpoint.password || endpoint.search || endpoint.hash) {
+    throw new Error('Для пакета укажите HTTPS-адрес сервера с путём /mcp.');
+  }
+  const output = join(root, 'dist');
+  await mkdir(output, { recursive: true });
+  const staging = await mkdtemp(join(output, '.plugin-'));
+  const filename = 'vdohnovenie-plugin.zip';
+  try {
+    await cp(join(root, 'plugin'), staging, { recursive: true });
+    await cp(join(root, 'LICENSE'), join(staging, 'LICENSE'));
+    const mcp = {
+      $schema: 'https://agent-plugins.org/schemas/1.0.0/mcp.schema.json',
+      mcpServers: {
+        atelier: {
+          type: 'streamable-http', url: endpoint.href,
+          extensions: { 'com.openai': { auth: { type: 'oauth' } } },
+        },
+      },
+    };
+    await writeFile(join(staging, 'mcp.json'), JSON.stringify(mcp, null, 2) + '\n');
+    const zip = spawnSync('zip', ['-q', '-X', '-r', filename, 'plugin.json', 'mcp.json', 'skills', 'LICENSE'],
+      { cwd: staging, stdio: 'inherit' });
+    if (zip.error || zip.status !== 0) throw zip.error ?? new Error('Не удалось создать ZIP.');
+    await rename(join(staging, filename), join(output, filename));
+    console.log(join(output, filename));
+  } finally {
+    await rm(staging, { recursive: true, force: true });
+  }
+}
+
+main().catch((error) => { console.error(error.message); process.exitCode = 1; });
