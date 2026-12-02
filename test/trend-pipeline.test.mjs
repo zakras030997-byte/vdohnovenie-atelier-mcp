@@ -35,6 +35,9 @@ test('trend-dependent schedule waits for a successful scan and creates one versi
   });
   const { post } = await photograph(atelier);
   atelier.savePlan(plan([post.id], { use_daily_trend: true }));
+  const confirmed = atelier.addReference({
+    kind: 'post', format: 'detail', title: 'Подача мастерской', body: 'На фото крупным планом показываю швы и отделку.',
+  });
   const first = atelier.tick(schedule);
   await atelier.tick(schedule);
   assert.equal(calls, 0);
@@ -43,7 +46,7 @@ test('trend-dependent schedule waits for a successful scan and creates one versi
   await first;
   assert.equal(calls, 1);
   assert.equal(received.trend.source_url, trend.source_url);
-  assert.ok(received.reference_posts.length);
+  assert.deepEqual(received.reference_posts.map(({ id }) => id), [confirmed.id]);
   assert.equal(atelier.current(day).trend_id, day + ':1');
   assert.match(atelier.current(day).prompt_version, /[a-f0-9]{12}/);
 });

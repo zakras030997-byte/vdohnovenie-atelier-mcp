@@ -1,19 +1,20 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "vdohnovenie-atelier",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Помощник свадебного ателье. Референсы, контент-план, черновики для VK и Telegram и поиск идей в свежих источниках.",
   "author": { "name": "ANODHAS AI" },
   "license": "MIT",
   "extensions": {
     "com.openai": {
+      "onboardingSkill": "./skills/atelier-start/SKILL.md",
       "interface": {
         "displayName": "Вдохновение",
         "shortDescription": "Посты, обложки и план для ателье",
         "developerName": "ANODHAS AI",
         "category": "Productivity",
         "capabilities": ["Read", "Write"],
-        "defaultPrompt": ["Покажи план на неделю", "Открой пост на сегодня", "Покажи свежие свадебные тренды"],
+        "defaultPrompt": ["Как начать работу с ателье?", "Открой пост на сегодня", "Покажи свежие свадебные тренды"],
         "brandColor": "#695084"
       }
     }

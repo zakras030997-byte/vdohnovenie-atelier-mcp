@@ -40,7 +40,10 @@ export function createAtelier(store, models, options = {}) {
   }
   const slot = () => localSlot(now(), timeZone);
   const current = (date) => store.get('draft', date);
-  const references = (format) => store.list('reference').filter((reference) => !format || format === reference.format);
+  const demoReferences = new Set([...sampleReferences.map(({ id }) => id), 'ref-visual']);
+  const references = (format) => store.list('reference')
+    .filter((reference) => !format || format === reference.format)
+    .map((reference) => ({ ...reference, origin: demoReferences.has(reference.id) ? 'demo' : 'atelier' }));
   const trends = () => store.list('trend-scan').reverse().slice(0, 7);
   const previous = (date) => store.get('revision', draftId(date, (current(date)?.revision ?? 0) - 1));
 
@@ -76,10 +79,12 @@ export function createAtelier(store, models, options = {}) {
       missing.push(requiredPhotos === 2 ? 'Два фото в порядке до и после' : 'Одно фото ателье');
     }
     if (missing.length) return { state: 'needs_input', date, missing, trend: selectedTrend };
+    const postReferences = references(plan.format).filter((ref) => ref.kind === 'post');
+    const atelierReferences = postReferences.filter((ref) => ref.origin === 'atelier');
     return {
       state: 'ready_to_write',
       plan,
-      reference_posts: references(plan.format).filter((ref) => ref.kind === 'post').slice(-6),
+      reference_posts: (atelierReferences.length ? atelierReferences : postReferences).slice(-6),
       trend: selectedTrend,
       graphic_reference: graphic,
       cover_layout: graphic?.cover_layout ?? 'classic',
