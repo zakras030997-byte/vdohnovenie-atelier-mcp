@@ -16,6 +16,8 @@ jobs:
   verify:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      image-exported: ${{ steps.export-image.outputs.ready }}
     env:
       ATELIER_PACKAGE_ENDPOINT: ${{ inputs.mcp_endpoint || 'https://atelier.example.com/mcp' }}
     steps:
@@ -53,12 +55,14 @@ jobs:
           docker logs "$container"
           exit 1
       - name: Export the tested Linux image
+        id: export-image
         if: >-
           github.event_name == 'workflow_dispatch' ||
           (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
         run: |
           docker save "atelier:$GITHUB_SHA" | gzip -1 > "dist/atelier-linux-amd64-$GITHUB_SHA.tar.gz"
-          sha256sum dist/*.tar.gz > dist/image.sha256
+          (cd dist && sha256sum ./*.tar.gz > image.sha256)
+          printf 'ready=true\n' >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: atelier-plugin-${{ github.sha }}
@@ -68,3 +72,51 @@ jobs:
             dist/image.sha256
           if-no-files-found: error
           retention-days: 7
+
+  verify-delivery:
+    needs: verify
+    if: needs.verify.outputs.image-exported == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/download-artifact@018cc2cf5baa6db3ef3c5f8a56943fffe632ef53 # v6.0.0
+        with:
+          name: atelier-plugin-${{ github.sha }}
+          path: delivery
+      - name: Verify and load the delivered files
+        working-directory: delivery
+        run: |
+          sha256sum --check image.sha256
+          unzip -t ./*.zip
+          docker load --input "atelier-linux-amd64-$GITHUB_SHA.tar.gz"
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "atelier:$GITHUB_SHA")" = linux/amd64
+      - name: Call MCP on the loaded image
+        run: |
+          container="$(docker run -d -e ATELIER_DEMO=1 -e ATELIER_HOST=127.0.0.1 "atelier:$GITHUB_SHA")"
+          trap 'docker rm -f "$container" >/dev/null' EXIT
+          for attempt in {1..15}; do
+            if docker exec "$container" node -e "fetch('http://127.0.0.1:8080/health').then((r) => { if (!r.ok) process.exitCode = 1; })"; then
+              break
+            fi
+            sleep 1
+          done
+          docker exec -i "$container" node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+          import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+          import service from './package.json' with { type: 'json' };
+
+          const client = new Client({ name: 'delivery-check', version: '1.0.0' });
+          await client.connect(new StreamableHTTPClientTransport(new URL('http://127.0.0.1:8080/mcp')));
+          try {
+            assert.equal(client.getServerVersion().version, service.version);
+            const { tools } = await client.listTools();
+            assert.ok(tools.some(({ name }) => name === 'prepare_draft'));
+            const response = await client.callTool({ name: 'list_references', arguments: {} });
+            assert.ok(!response.isError);
+            assert.ok(response.structuredContent.references.some(({ cover_layout }) => cover_layout === 'photo-focus'));
+            console.log('Delivered image responds to MCP as version ' + service.version);
+          } finally {
+            await client.close();
+          }
+          JS
