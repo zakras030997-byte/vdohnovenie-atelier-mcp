@@ -53,7 +53,9 @@ jobs:
           docker logs "$container"
           exit 1
       - name: Export the tested Linux image
-        if: github.event_name == 'workflow_dispatch'
+        if: >-
+          github.event_name == 'workflow_dispatch' ||
+          (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
         run: |
           docker save "atelier:$GITHUB_SHA" | gzip -1 > "dist/atelier-linux-amd64-$GITHUB_SHA.tar.gz"
           sha256sum dist/*.tar.gz > dist/image.sha256
@@ -65,3 +67,4 @@ jobs:
             dist/*.tar.gz
             dist/image.sha256
           if-no-files-found: error
+          retention-days: 7
