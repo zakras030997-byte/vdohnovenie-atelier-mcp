@@ -1,7 +1,7 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "vdohnovenie-atelier",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Помощник свадебного ателье. Референсы, контент-план, черновики для VK и Telegram и поиск идей в свежих источниках.",
   "author": { "name": "ANODHAS AI" },
   "license": "MIT",

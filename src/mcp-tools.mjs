@@ -1,5 +1,6 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import service from '../package.json' with { type: 'json' };
 import { maxPhotoBytes } from './artwork.mjs';
 import { planSchema, referenceSchema } from './atelier.mjs';
 import { formats, textSchema } from './editorial.mjs';
@@ -44,7 +45,7 @@ export async function fetchPhoto(downloadUrl, origins, fetcher = fetch) {
 }
 
 export function createMcp(atelier, media, config) {
-  const server = new McpServer({ name: 'vdohnovenie-atelier', version: '0.1.0' });
+  const server = new McpServer({ name: 'vdohnovenie-atelier', version: service.version });
   const securitySchemes = config.oauth ? [{ type: 'oauth2', scopes: [config.oauth.scope] }] : [{ type: 'noauth' }];
 
   function register(name, title, description, inputSchema, action, flags = {}) {
@@ -68,7 +69,7 @@ export function createMcp(atelier, media, config) {
         ? { ...item, download_url: media.link(item.asset_id) }
         : item),
     }), { read: true });
-  register('save_reference', 'Добавить референс', 'Сохранить пример подачи или оформления который указал пользователь.',
+  register('save_reference', 'Добавить референс', 'Сохранить пример подачи или оформления. Графическому референсу можно назначить шаблон classic или photo-focus.',
     referenceSchema, atelier.addReference);
   register('list_photos', 'Фото ателье', 'Найти ID фотографий для плана или графического референса.',
     z.object({}), () => ({ photos: atelier.photos() }), { read: true });
@@ -83,7 +84,7 @@ export function createMcp(atelier, media, config) {
       { idempotent: true, external: true, meta: { 'openai/fileParams': ['file'] } });
   }
   register('save_plan_item', 'Добавить день в план',
-    'Сохранить или обновить тему, подтверждённые факты и фото на конкретную дату. Для «до и после» укажи два фото по порядку.',
+    'Сохрани тему, факты и фото на дату. Укажи trend_id для выбранного сигнала или use_daily_trend для подбора сервером. graphic_reference_id задаёт оформление той же рубрики.',
     planSchema, atelier.savePlan);
   register('list_plan', 'Контент-план', 'Показать темы с датами и текущим состоянием их черновиков.', z.object({}),
     () => ({ today: atelier.slot().date,

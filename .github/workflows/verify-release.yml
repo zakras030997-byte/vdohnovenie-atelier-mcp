@@ -1,0 +1,67 @@
+name: Verify release
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      mcp_endpoint:
+        description: Stable public HTTPS URL ending in /mcp. Leave empty for a sample package.
+        type: string
+        required: false
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ATELIER_PACKAGE_ENDPOINT: ${{ inputs.mcp_endpoint || 'https://atelier.example.com/mcp' }}
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - name: Test MCP and content generation
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-dejavu-core fontconfig
+          npm ci
+          npm test
+      - name: Build and verify plugin ZIP
+        run: |
+          npm run package-plugin -- "$ATELIER_PACKAGE_ENDPOINT"
+          unzip -t dist/vdohnovenie-plugin.zip
+          if [[ "$ATELIER_PACKAGE_ENDPOINT" = 'https://atelier.example.com/mcp' ]]; then
+            mv dist/vdohnovenie-plugin.zip dist/vdohnovenie-plugin.example.zip
+          fi
+      - name: Build and start the container
+        run: |
+          docker build --tag "atelier:$GITHUB_SHA" .
+          container="$(docker run -d -e ATELIER_DEMO=1 -e ATELIER_HOST=127.0.0.1 "atelier:$GITHUB_SHA")"
+          trap 'docker rm -f "$container" >/dev/null' EXIT
+          for attempt in {1..15}; do
+            if docker exec "$container" node -e "fetch('http://127.0.0.1:8080/health').then(async (r) => { if (!r.ok || !(await r.json()).ok) process.exitCode = 1; })"; then
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs "$container"
+          exit 1
+      - name: Export the tested Linux image
+        if: github.event_name == 'workflow_dispatch'
+        run: |
+          docker save "atelier:$GITHUB_SHA" | gzip -1 > "dist/atelier-linux-amd64-$GITHUB_SHA.tar.gz"
+          sha256sum dist/*.tar.gz > dist/image.sha256
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: atelier-plugin-${{ github.sha }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+            dist/image.sha256
+          if-no-files-found: error

@@ -172,7 +172,7 @@ async function main() {
     store.put('reference', 'ref-visual', {
       id: 'ref-visual', kind: 'graphic', format: 'detail', title: 'Сравнение двух вариантов фаты',
       body: 'Иллюстрация для примера оформления. Два сопоставимых кадра показывают отличие одной детали.',
-      asset_id: id,
+      asset_id: id, cover_layout: 'photo-focus',
     });
   }
 

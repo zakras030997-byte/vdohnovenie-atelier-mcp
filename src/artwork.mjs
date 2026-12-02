@@ -26,20 +26,35 @@ async function line(value, font, maxHeight, colour, width = 1020, center = 600) 
   return { input: data, left: Math.floor(center - info.width / 2) };
 }
 
-export async function renderCover(headline, format, photos) {
+const layouts = {
+  classic: { margin: 70, gap: 28, photoTop: 382, photoHeight: 900, brandTop: 65,
+    titleTop: 145, titleHeight: 190, labelTop: 1330, background: '#fbf7f0' },
+  'photo-focus': { margin: 42, gap: 20, photoTop: 290, photoHeight: 1020, brandTop: 40,
+    titleTop: 115, titleHeight: 145, labelTop: 1340, background: '#f5eee7' },
+};
+export const coverLayouts = Object.keys(layouts);
+
+export async function renderCover(headline, format, photos, layout = 'classic') {
+  const style = layouts[layout];
   const pair = format === 'before-after';
-  const photoWidth = pair ? 516 : 1060;
+  const usableWidth = 1200 - style.margin * 2;
+  const photoWidth = pair ? (usableWidth - style.gap) / 2 : usableWidth;
+  const left = (index) => style.margin + index * (photoWidth + style.gap);
   const images = await Promise.all(photos.slice(0, pair ? 2 : 1).map(async (photo, index) => ({
-    input: await sharp(photo.bytes).resize(photoWidth, 900, { fit: 'cover' }).toBuffer(),
-    left: 70 + index * 544, top: 382,
+    input: await sharp(photo.bytes).resize(photoWidth, style.photoHeight, { fit: 'cover' }).toBuffer(),
+    left: left(index), top: style.photoTop,
   })));
-  const captions = pair ? [['До', 328], ['После', 872]] : [[formatNames[format], 600]];
+  const captions = pair
+    ? [['До', left(0) + photoWidth / 2], ['После', left(1) + photoWidth / 2]]
+    : [[formatNames[format], 600]];
   const [brand, title, ...labels] = await Promise.all([
     line('Вдохновение', 'DejaVu Serif Italic 42', 62, '#695084'),
-    line(headline, 'DejaVu Serif 66', 190, '#32263e'),
+    line(headline, 'DejaVu Serif 66', style.titleHeight, '#32263e'),
     ...captions.map(([label, center]) => line(label, 'DejaVu Sans 34', 55, '#695084', 480, center)),
   ]);
-  return sharp({ create: { width: 1200, height: 1500, channels: 3, background: '#fbf7f0' } })
-    .composite([{ ...brand, top: 65 }, { ...title, top: 145 }, ...images, ...labels.map((label) => ({ ...label, top: 1330 }))])
-    .png().toBuffer();
+  return sharp({ create: { width: 1200, height: 1500, channels: 3, background: style.background } })
+    .composite([
+      { ...brand, top: style.brandTop }, { ...title, top: style.titleTop }, ...images,
+      ...labels.map((label) => ({ ...label, top: style.labelTop })),
+    ]).png().toBuffer();
 }

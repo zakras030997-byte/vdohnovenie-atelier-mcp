@@ -98,7 +98,8 @@ test('MCP: photos, plan, one scheduled post, revision, approval and protected co
   assert.equal((await invoke('save_plan_item', { ...entry, asset_ids: [first.id, ref.id] })).isError, true);
   await call('save_plan_item', { ...entry, asset_ids: [] });
   assert.equal((await call('get_editorial_context', { date: day })).state, 'needs_input');
-  await call('save_plan_item', entry);
+  await call('save_plan_item', { ...entry, use_daily_trend: true });
+  assert.equal((await call('get_editorial_context', { date: day })).state, 'awaiting_trend');
   await Promise.all([
     atelier.tick({ draftAt: '09:00', trendsAt: '08:30' }),
     atelier.tick({ draftAt: '09:00', trendsAt: '08:30' }),
@@ -110,6 +111,8 @@ test('MCP: photos, plan, one scheduled post, revision, approval and protected co
   const { draft } = await call('get_draft', { date: day });
   assert.equal(draft.vk, post.vk);
   assert.equal(draft.revision, 1);
+  assert.equal(draft.trend_source_url, signal.source_url);
+  assert.match(draft.prompt_version, /^[a-f0-9]{12}$/);
   const cover = await fetch(draft.cover_download_url);
   assert.equal(cover.headers.get('content-type'), 'image/png');
   const metadataImage = await sharp(Buffer.from(await cover.arrayBuffer())).metadata();

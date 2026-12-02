@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { cp, mkdir, mkdtemp, rename, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -11,6 +11,9 @@ async function main() {
       endpoint.password || endpoint.search || endpoint.hash) {
     throw new Error('Для пакета укажите HTTPS-адрес сервера с путём /mcp.');
   }
+  const [server, plugin] = await Promise.all(['package.json', 'plugin/plugin.json'].map(async (path) =>
+    JSON.parse(await readFile(join(root, path), 'utf8'))));
+  if (plugin.version !== server.version) throw new Error('Версии сервера и манифеста должны совпадать.');
   const output = join(root, 'dist');
   await mkdir(output, { recursive: true });
   const staging = await mkdtemp(join(output, '.plugin-'));
