@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
-import { digest, normalisePhoto, renderCover } from './artwork.mjs';
-import { formats, sampleReferences, textSchema, voice } from './editorial.mjs';
+import { coverLayouts, digest, normalisePhoto, renderCover } from './artwork.mjs';
+import { formats, sampleReferences, textSchema } from './editorial.mjs';
+import { promptVersions, voice } from './prompts.mjs';
 
 const zone = (timeZone) => new Intl.DateTimeFormat('sv-SE', {
   timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
@@ -19,6 +20,8 @@ export const planSchema = z.object({
   facts: z.array(z.string().trim().min(1).max(450)).max(12),
   asset_ids: z.array(z.string().regex(/^[a-f0-9]{64}$/)).max(2),
   trend_id: z.string().max(100).optional(),
+  use_daily_trend: z.boolean().optional(),
+  graphic_reference_id: z.string().min(1).max(100).optional(),
 }).strict();
 export const referenceSchema = z.object({
   kind: z.enum(['post', 'graphic']),
@@ -26,6 +29,7 @@ export const referenceSchema = z.object({
   title: z.string().trim().min(3).max(160),
   body: z.string().trim().min(10).max(2000),
   asset_id: z.string().regex(/^[a-f0-9]{64}$/).optional(),
+  cover_layout: z.enum(coverLayouts).optional(),
 }).strict();
 const draftId = (date, revision) => date + ':' + revision;
 
@@ -36,25 +40,54 @@ export function createAtelier(store, models, options = {}) {
   }
   const slot = () => localSlot(now(), timeZone);
   const current = (date) => store.get('draft', date);
-  const references = (format) => store.list('reference').filter((reference) => !format || format === reference.format);
+  const demoReferences = new Set([...sampleReferences.map(({ id }) => id), 'ref-visual']);
+  const references = (format) => store.list('reference')
+    .filter((reference) => !format || format === reference.format)
+    .map((reference) => ({ ...reference, origin: demoReferences.has(reference.id) ? 'demo' : 'atelier' }));
   const trends = () => store.list('trend-scan').reverse().slice(0, 7);
   const previous = (date) => store.get('revision', draftId(date, (current(date)?.revision ?? 0) - 1));
 
-  function getContext(date) {
-    const plan = store.get('plan', date);
+  const findTrend = (id) => store.get('trend-scan', id.split(':')[0])?.signals.find((signal) => signal.id === id);
+  const dailyTrend = (date) => store.get('trend-scan', date);
+
+  function bindDailyTrend(date) {
+    return store.transaction(() => {
+      const plan = store.get('plan', date);
+      if (!plan?.use_daily_trend || plan.trend_id || current(date)) return plan;
+      const selection = dailyTrend(date)?.signals[0];
+      if (!selection) return plan;
+      const saved = { ...plan, trend_id: selection.id, version: plan.version + 1 };
+      store.put('plan', date, saved);
+      return saved;
+    });
+  }
+
+  function getContext(date, plan = store.get('plan', date)) {
     if (!plan) return { state: 'missing_plan', date };
+    const trend = plan.trend_id ? findTrend(plan.trend_id) : null;
+    if (plan.trend_id && !trend) return { state: 'missing_trend', date, trend_id: plan.trend_id };
+    if (plan.use_daily_trend && !trend) {
+      const scan = dailyTrend(date);
+      if (!scan?.signals.length) return { state: scan ? 'no_trend' : 'awaiting_trend', date };
+    }
+    const selectedTrend = trend ?? (plan.use_daily_trend ? dailyTrend(date).signals[0] : null);
+    const graphic = plan.graphic_reference_id ? store.get('reference', plan.graphic_reference_id) : null;
     const requiredPhotos = plan.format === 'before-after' ? 2 : 1;
     const missing = [];
     if (!plan.facts.length) missing.push('Подтверждённые факты о теме');
     if (plan.asset_ids.length !== requiredPhotos) {
       missing.push(requiredPhotos === 2 ? 'Два фото в порядке до и после' : 'Одно фото ателье');
     }
-    if (missing.length) return { state: 'needs_input', date, missing };
+    if (missing.length) return { state: 'needs_input', date, missing, trend: selectedTrend };
+    const postReferences = references(plan.format).filter((ref) => ref.kind === 'post');
+    const atelierReferences = postReferences.filter((ref) => ref.origin === 'atelier');
     return {
       state: 'ready_to_write',
       plan,
-      reference_posts: references(plan.format).filter((ref) => ref.kind === 'post').slice(-6),
-      trend: plan.trend_id ? trends().flatMap((run) => run.signals).find((signal) => signal.id === plan.trend_id) : null,
+      reference_posts: (atelierReferences.length ? atelierReferences : postReferences).slice(-6),
+      trend: selectedTrend,
+      graphic_reference: graphic,
+      cover_layout: graphic?.cover_layout ?? 'classic',
       voice,
     };
   }
@@ -69,8 +102,14 @@ export function createAtelier(store, models, options = {}) {
         throw new Error('В план можно добавить только фото, разрешённые для постов.');
       }
     }
-    if (plan.trend_id && !trends().some((run) => run.signals.some((signal) => signal.id === plan.trend_id))) {
+    if (plan.trend_id && !findTrend(plan.trend_id)) {
       throw new Error('Выберите сохранённый сигнал из списка трендов.');
+    }
+    if (plan.graphic_reference_id) {
+      const graphic = store.get('reference', plan.graphic_reference_id);
+      if (graphic?.kind !== 'graphic' || graphic.format !== plan.format) {
+        throw new Error('Для обложки выберите графический референс той же рубрики.');
+      }
     }
     return store.transaction(() => {
       if (current(plan.date)) throw new Error('На эту дату уже есть пост. Используйте правки черновика.');
@@ -82,6 +121,7 @@ export function createAtelier(store, models, options = {}) {
 
   function addReference(value) {
     const item = referenceSchema.parse(value);
+    if (item.kind !== 'graphic' && item.cover_layout) throw new Error('Шаблон назначается графическому референсу.');
     if (item.asset_id && !['reference', 'demo', 'post'].includes(store.getAsset(item.asset_id)?.usage)) {
       throw new Error('Графический референс не найден.');
     }
@@ -98,18 +138,22 @@ export function createAtelier(store, models, options = {}) {
     return { id, label: store.getAsset(id).label, usage };
   }
 
-  async function saveDraft(date, expectedRevision, input, context = getContext(date)) {
+  async function saveDraft(date, expectedRevision, input, context, promptVersion) {
+    context ??= getContext(date, bindDailyTrend(date));
     if (context.state !== 'ready_to_write') return context;
     const { plan } = context;
     const text = textSchema.parse(input);
-    const cover = await renderCover(text.headline, plan.format, plan.asset_ids.map(store.getAsset));
+    const cover = await renderCover(text.headline, plan.format, plan.asset_ids.map(store.getAsset), context.cover_layout);
     const coverId = digest(cover);
     return store.transaction(() => {
       if ((current(date)?.revision ?? 0) !== expectedRevision) throw new Error('Версия изменилась. Откройте свежий черновик.');
       if (store.get('plan', date)?.version !== plan.version) throw new Error('План изменился. Запустите подготовку снова.');
       const revision = expectedRevision + 1;
       const draft = { date, revision, state: 'draft', format: plan.format,
-        ...text, cover_id: coverId, updated_at: now().toISOString() };
+        ...text, cover_id: coverId, cover_layout: context.cover_layout, updated_at: now().toISOString(),
+        ...(plan.graphic_reference_id ? { graphic_reference_id: plan.graphic_reference_id } : {}),
+        ...(context.trend ? { trend_id: context.trend.id, trend_source_url: context.trend.source_url } : {}),
+        ...(promptVersion ? { prompt_version: promptVersion } : {}) };
       store.addAsset(coverId, text.headline, 'cover', cover);
       store.put('revision', draftId(date, revision), draft);
       store.put('draft', date, draft);
@@ -131,16 +175,18 @@ export function createAtelier(store, models, options = {}) {
     }
   }
 
-  async function prepare(date) {
+  async function prepare(date, { scheduled = false } = {}) {
     const existing = current(date);
     if (existing) return existing;
-    const context = getContext(date);
+    const context = getContext(date, bindDailyTrend(date));
     if (context.state !== 'ready_to_write') return context;
     return runOnce('draft:' + date, async () => {
       const completed = current(date);
       if (completed) return completed;
-      const text = await models.write(context);
-      return current(date) ?? await saveDraft(date, 0, text, context);
+      const text = await models.write(context, { scheduled });
+      const versionKey = scheduled ? 'scheduledWriting' : 'writing';
+      const promptVersion = models.promptVersions?.[versionKey] ?? promptVersions[versionKey];
+      return current(date) ?? await saveDraft(date, 0, text, context, promptVersion);
     });
   }
 
@@ -151,7 +197,7 @@ export function createAtelier(store, models, options = {}) {
     if (context.state !== 'ready_to_write') return context;
     const { headline, vk, telegram } = draft;
     const revised = await models.write({ ...context, current: { headline, vk, telegram }, requested_edit: instruction });
-    return saveDraft(date, revision, revised, context);
+    return saveDraft(date, revision, revised, context, models.promptVersions?.writing ?? promptVersions.writing);
   }
 
   function approve(date, revision) {
@@ -165,15 +211,17 @@ export function createAtelier(store, models, options = {}) {
     });
   }
 
-  async function scan() {
+  async function scan({ scheduled = false } = {}) {
     const { date } = slot();
     const cached = store.get('trend-scan', date);
     if (cached) return cached;
     return runOnce('trend:' + date, async () => {
       const completed = store.get('trend-scan', date);
       if (completed) return completed;
-      const signals = (await models.scan(date)).map((signal, index) => ({ id: date + ':' + (index + 1), ...signal }));
-      const result = { date, checked_at: now().toISOString(), signals };
+      const signals = (await models.scan(date, { scheduled })).map((signal, index) => ({ id: date + ':' + (index + 1), ...signal }));
+      const versionKey = scheduled ? 'scheduledTrends' : 'trends';
+      const result = { date, checked_at: now().toISOString(), signals,
+        prompt_version: models.promptVersions?.[versionKey] ?? promptVersions[versionKey] };
       store.put('trend-scan', date, result);
       return result;
     });
@@ -182,9 +230,9 @@ export function createAtelier(store, models, options = {}) {
   async function tick({ draftAt, trendsAt }) {
     const { date, time } = slot();
     const jobs = [];
-    if (time >= trendsAt) jobs.push(scan());
-    if (time >= draftAt && store.get('plan', date)) jobs.push(prepare(date));
-    return Promise.allSettled(jobs);
+    if (time >= trendsAt) jobs.push(...await Promise.allSettled([scan({ scheduled: true })]));
+    if (time >= draftAt && store.get('plan', date)) jobs.push(...await Promise.allSettled([prepare(date, { scheduled: true })]));
+    return jobs;
   }
 
   return { slot, references, trends, current, previous, getContext, savePlan, addReference,

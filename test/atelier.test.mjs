@@ -47,7 +47,7 @@ test('MCP: photos, plan, one scheduled post, revision, approval and protected co
   const jwk = { ...await exportJWK(publicKey), kid: 'test-signing-key', alg: 'ES256' };
   const oauth = { issuer: 'https://identity.example.test/', subjects: ['atelier-owner'], scope: 'atelier' };
   const publicUrl = new URL('http://127.0.0.1');
-  server = createHttpServer({ config: { publicUrl, oauth, uploadOrigins: ['https://files.example.test'],
+  server = createHttpServer({ config: { publicUrl, oauth, uploadOrigins: ['https://files.example.test'], models: { domains: ['brides.com'] },
     downloadSecret: 'test-only-download-secret-at-least-32-bytes' }, atelier, store,
     keys: createLocalJWKSet({ keys: [jwk] }), now: () => instant.getTime() });
   server.listen(0, '127.0.0.1');
@@ -77,6 +77,7 @@ test('MCP: photos, plan, one scheduled post, revision, approval and protected co
   client = new Client({ name: 'atelier-test', version: '0.1.0' });
   const headers = { authorization: 'Bearer ' + await jwt('atelier-owner', 'atelier') };
   await client.connect(new StreamableHTTPClientTransport(local, { requestInit: { headers } }));
+  assert.match(client.getInstructions(), /get_atelier_guide/);
   const tools = (await client.listTools()).tools;
   const upload = tools.find(({ name }) => name === 'upload_photo');
   assert.deepEqual(upload._meta.securitySchemes, [{ type: 'oauth2', scopes: ['atelier'] }]);
@@ -91,6 +92,17 @@ test('MCP: photos, plan, one scheduled post, revision, approval and protected co
 
   assert.equal((await call('list_photos')).photos.length, 3);
   assert.equal((await call('list_references')).references.length, 4);
+  const guide = await call('get_atelier_guide');
+  assert.equal(guide.references.demo, 4);
+  assert.equal(guide.references.atelier, 0);
+  assert.equal(guide.references.tool, 'list_references');
+  assert.deepEqual(guide.trends.domains, ['brides.com']);
+  assert.equal(guide.capabilities.chat_upload, true);
+  assert.equal(guide.trends.live_scan, false);
+  assert.equal(guide.capabilities.scheduled_run, false);
+  await call('save_reference', { kind: 'post', format: 'before-after', title: 'Подача мастера',
+    body: 'Сначала показываю фото, затем рассказываю про работу.' });
+  assert.equal((await call('get_atelier_guide')).references.atelier, 1);
   await call('save_reference', { kind: 'graphic', format: 'detail', title: 'Оформление',
     body: 'Светлый спокойный фон для обложки.', asset_id: ref.id });
   const entry = { date: day, topic: 'Подгонка лифа', format: 'before-after',
@@ -98,7 +110,8 @@ test('MCP: photos, plan, one scheduled post, revision, approval and protected co
   assert.equal((await invoke('save_plan_item', { ...entry, asset_ids: [first.id, ref.id] })).isError, true);
   await call('save_plan_item', { ...entry, asset_ids: [] });
   assert.equal((await call('get_editorial_context', { date: day })).state, 'needs_input');
-  await call('save_plan_item', entry);
+  await call('save_plan_item', { ...entry, use_daily_trend: true });
+  assert.equal((await call('get_editorial_context', { date: day })).state, 'awaiting_trend');
   await Promise.all([
     atelier.tick({ draftAt: '09:00', trendsAt: '08:30' }),
     atelier.tick({ draftAt: '09:00', trendsAt: '08:30' }),
@@ -110,6 +123,8 @@ test('MCP: photos, plan, one scheduled post, revision, approval and protected co
   const { draft } = await call('get_draft', { date: day });
   assert.equal(draft.vk, post.vk);
   assert.equal(draft.revision, 1);
+  assert.equal(draft.trend_source_url, signal.source_url);
+  assert.match(draft.prompt_version, /^[a-f0-9]{12}$/);
   const cover = await fetch(draft.cover_download_url);
   assert.equal(cover.headers.get('content-type'), 'image/png');
   const metadataImage = await sharp(Buffer.from(await cover.arrayBuffer())).metadata();

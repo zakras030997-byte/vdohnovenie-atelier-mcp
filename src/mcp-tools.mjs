@@ -1,8 +1,10 @@
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import service from '../package.json' with { type: 'json' };
 import { maxPhotoBytes } from './artwork.mjs';
 import { planSchema, referenceSchema } from './atelier.mjs';
-import { formats, textSchema } from './editorial.mjs';
+import { formatNames, formats, textSchema } from './editorial.mjs';
+import { voice } from './prompts.mjs';
 
 const date = z.iso.date();
 const revision = z.number().int().positive();
@@ -44,7 +46,9 @@ export async function fetchPhoto(downloadUrl, origins, fetcher = fetch) {
 }
 
 export function createMcp(atelier, media, config) {
-  const server = new McpServer({ name: 'vdohnovenie-atelier', version: '0.1.0' });
+  const server = new McpServer({ name: 'vdohnovenie-atelier', version: service.version }, {
+    instructions: 'Помощник свадебного ателье. В начале работы вызови get_atelier_guide, чтобы узнать доступные сценарии, правила и источники.',
+  });
   const securitySchemes = config.oauth ? [{ type: 'oauth2', scopes: [config.oauth.scope] }] : [{ type: 'noauth' }];
 
   function register(name, title, description, inputSchema, action, flags = {}) {
@@ -62,13 +66,50 @@ export function createMcp(atelier, media, config) {
     });
   }
 
+  register('get_atelier_guide', 'Начать работу с ателье',
+    'Первая точка входа для агента. Правила работы, рубрики, референсы, источники трендов и доступные сценарии.',
+    z.object({}), () => {
+      const library = atelier.references();
+      const { apiKey, domains, trendModel, writingModel } = config.models ?? {};
+      return {
+        version: service.version,
+        today: atelier.slot().date,
+        task: 'Помогай мастеру планировать посты, выбирать свежие идеи, готовить текст и обложку в стиле ателье.',
+        formats: formatNames,
+        voice,
+        references: {
+          tool: 'list_references',
+          atelier: library.filter(({ origin }) => origin === 'atelier').length,
+          demo: library.filter(({ origin }) => origin === 'demo').length,
+          usage: 'Примеры ателье приоритетны. Демо показывает формат. Факты и фото бери из подтверждённых материалов конкретного поста.',
+        },
+        trends: {
+          domains: domains ?? [],
+          live_scan: Boolean(apiKey && trendModel),
+          tools: ['scan_trends', 'list_trends'],
+          usage: 'Для новой подборки используй scan_trends. Покажи прямую ссылку, дату и наблюдение. Закрепи выбранную идею через save_plan_item.',
+        },
+        capabilities: {
+          chat_upload: Boolean(config.uploadOrigins.length),
+          server_writing: Boolean(apiKey && writingModel),
+          scheduled_run: config.automation === true,
+        },
+        workflows: {
+          plan: ['list_plan', 'list_references', 'list_photos', 'save_plan_item'],
+          write_in_chat: ['get_editorial_context', 'save_draft', 'get_draft'],
+          edit_in_chat: ['get_draft', 'get_editorial_context', 'save_draft'],
+          approve_and_download: ['approve_draft', 'get_draft', 'get_media'],
+        },
+        rule: 'Объясни, чего не хватает, если в плане нет фактов или фото. Одобрение сохраняй по явной просьбе. Обложку дай прямой Markdown-ссылкой. Мастер публикует материал.',
+      };
+    }, { read: true });
   register('list_references', 'Референсы ателье', 'Показать примеры текстов и оформления. Ссылки на графику временные.',
     z.object({ format: z.enum(formats).optional() }), ({ format }) => ({
       references: atelier.references(format).map((item) => item.asset_id
         ? { ...item, download_url: media.link(item.asset_id) }
         : item),
     }), { read: true });
-  register('save_reference', 'Добавить референс', 'Сохранить пример подачи или оформления который указал пользователь.',
+  register('save_reference', 'Добавить референс', 'Сохранить пример подачи или оформления. Графическому референсу можно назначить шаблон classic или photo-focus.',
     referenceSchema, atelier.addReference);
   register('list_photos', 'Фото ателье', 'Найти ID фотографий для плана или графического референса.',
     z.object({}), () => ({ photos: atelier.photos() }), { read: true });
@@ -83,7 +124,7 @@ export function createMcp(atelier, media, config) {
       { idempotent: true, external: true, meta: { 'openai/fileParams': ['file'] } });
   }
   register('save_plan_item', 'Добавить день в план',
-    'Сохранить или обновить тему, подтверждённые факты и фото на конкретную дату. Для «до и после» укажи два фото по порядку.',
+    'Сохрани тему, факты и фото на дату. Укажи trend_id для выбранного сигнала или use_daily_trend для подбора сервером. graphic_reference_id задаёт оформление той же рубрики.',
     planSchema, atelier.savePlan);
   register('list_plan', 'Контент-план', 'Показать темы с датами и текущим состоянием их черновиков.', z.object({}),
     () => ({ today: atelier.slot().date,
